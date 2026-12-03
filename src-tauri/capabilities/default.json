@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-probe",
+    "allow-hid-list",
+    "allow-hid-open",
+    "allow-hid-close",
+    "allow-hid-send-report",
+    "allow-hid-feature-report"
+  ],
+  "remote": {
+    "urls": [
+      "https://*.xbox.com/*"
+    ]
+  }
+}
