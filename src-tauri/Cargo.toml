@@ -1,6 +1,6 @@
 [package]
 name = "cloudpad"
-version = "0.1.0"
+version = "0.1.1"
 description = "xCloud client with Better xCloud and gyro aiming built in"
 authors = ["Gustavo Lara"]
 edition = "2024"
@@ -34,7 +34,9 @@ tauri-runtime-cef = "3.0.0-alpha.7"
 # Auto-update from apps.gustavolara.pro (v1/cloudpad/tauri.json), checked from Rust in auto_update.rs:
 # asks first in a native dialog, then downloads, installs over the current build and restarts
 tauri-plugin-updater = "3.0.0-alpha.3"
-tauri-plugin-dialog = "3.0.0-alpha.4"
+# Linux: xdg-portal (rfd via zenity), NOT the default gtk3 feature: the Tauri 3 runtime uses GTK4 and
+# linking libgtk-3 too makes gtk_init_check resolve to GTK3 and crash at startup
+tauri-plugin-dialog = { version = "3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }
 sys-locale = "0.3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

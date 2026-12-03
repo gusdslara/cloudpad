@@ -10,6 +10,10 @@
 //! lib.rs: `.plugin(tauri_plugin_dialog::init())`, `.plugin(tauri_plugin_updater::Builder::new().build())` e,
 //! no setup, `auto_update::start(app.handle().clone());`.
 //! Cópia oficial: apps-hub/tauri/auto_update.rs.
+//!
+//! CloudPad (Tauri 3 alpha, runtime CEF com GTK4): o tauri-plugin-dialog vai SEM a feature gtk3 (ligar libgtk-3
+//! junto do GTK4 crasha na abertura) e com "xdg-portal", que no Linux mostra a pergunta pelo zenity. Sem zenity,
+//! `ask` tenta o kdialog; sem nenhum dos dois, segue atualizando com o progresso no título (igual ao gl-update.sh).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -80,6 +84,40 @@ fn system_lang() -> String {
     sys_locale::get_locale().unwrap_or_else(|| "en".into())
 }
 
+/// Pergunta "Atualizar / Agora não". `false` só quando a pessoa respondeu "Agora não".
+fn ask<R: Runtime>(app: &AppHandle<R>, title: String, msg: String, yes: String, no: String) -> bool {
+    #[cfg(target_os = "linux")]
+    if !in_path("zenity") {
+        if in_path("kdialog") {
+            return match std::process::Command::new("kdialog")
+                .args(["--title", &title, "--yes-label", &yes, "--no-label", &no, "--yesno", &msg])
+                .status()
+            {
+                Ok(status) => status.success(),
+                Err(e) => {
+                    eprintln!("[update] kdialog: {e}");
+                    true
+                }
+            };
+        }
+        eprintln!("[update] sem zenity nem kdialog: atualizando sem perguntar");
+        return true;
+    }
+    // blocking_show roda fora da main thread (estamos na thread do updater).
+    app.dialog()
+        .message(msg)
+        .title(title)
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes, no))
+        .blocking_show()
+}
+
+#[cfg(target_os = "linux")]
+fn in_path(cmd: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(cmd).is_file()))
+}
+
 async fn check<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_updater::Result<()> {
     let Some(update) = app.updater()?.check().await? else {
         return Ok(());
@@ -94,15 +132,7 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_updater::Result<(
         msg.push_str("\n\n");
         msg.extend(body.chars().take(400));
     }
-    // blocking_show roda fora da main thread (estamos na thread do updater).
-    let ok = app
-        .dialog()
-        .message(msg)
-        .title(title)
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancelCustom(yes, no))
-        .blocking_show();
-    if !ok {
+    if !ask(app, title, msg, yes, no) {
         snooze(app, &version);
         return Ok(());
     }
