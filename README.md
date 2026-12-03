@@ -32,8 +32,13 @@ Not started: Android target, keyboard/mouse input, the app's own UI.
 
 ## Download
 
-Linux builds (AppImage, .deb, .rpm) are on [Releases](https://github.com/gusdslara/cloudpad/releases) and on
-[apps.gustavolara.pro](https://apps.gustavolara.pro). There is no Windows build yet.
+Linux builds (.deb, .rpm) are on [Releases](https://github.com/gusdslara/cloudpad/releases). The AppImage (the format
+the auto-updater installs on Linux) and the listing on [apps.gustavolara.pro](https://apps.gustavolara.pro) come next:
+the CEF AppImage bundler needs `patchelf` on the build machine. There is no Windows build yet.
+
+Note: tauri-cli 3.0.0-alpha.6 still expects `libEGL.so`/`libGLESv2.so` in the CEF distribution, but CEF 154 links
+ANGLE statically and no longer ships them. The build machine places empty stub libraries with those names in
+`~/.cache/tauri-cef/<version>/cef_linux_x86_64/` so bundling succeeds; Chromium never loads them.
 
 ## Updates
 
