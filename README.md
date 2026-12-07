@@ -14,6 +14,38 @@ bun run app
 `bun run app` copies the userscript from `../better-xcloud/dist` (set `BX_USERSCRIPT` to use another file),
 builds and opens the window. The first build downloads CEF (about 1.4 GB on disk).
 
+## Run (Android)
+
+```bash
+bun run android            # or: bun run android <adb-serial>
+```
+
+Builds the debug APK for arm64 (`tauri android build --debug --apk --target aarch64`), installs it on the phone
+reached by adb, opens it and follows its log (page console, HID bridge, Rust output). It replaces `tauri android dev`,
+which would also start the local Vite server this app does not use (it opens xbox.com directly).
+Needs the Android SDK in `~/Android/Sdk`, NDK 28.2 and JDK 17 (paths can be overridden with `ANDROID_HOME`,
+`NDK_HOME`, `JAVA_HOME`). The Android project lives in `src-tauri/gen/android`.
+
+On Android the app runs on the system WebView (wry runtime) with a Chrome-for-Android user agent, landscape,
+full screen, screen kept on. Sign-in is kept by the WebView's own cookie store.
+
+### Gyro on Android
+
+- **Default (gyro source Auto or Device):** the controller is left alone, so Android keeps it as a normal gamepad, and
+  the gyro comes from the phone's own sensors, added on top of the real right stick. This is the tested setup
+  (GameSir X3 Pro clamped to the phone).
+- **Gyro source Controller:** the app reads the controller's raw USB reports (`HidPlugin.kt`, USB Host API) and feeds
+  them to the same `navigator.hid` look-alike as on desktop. Claiming the USB interface detaches Android's driver, so
+  `prelude.js` rebuilds a standard gamepad from the same reports. Android does not give the controller back until it
+  is unplugged and plugged in again. Plugging a supported controller offers to open CloudPad; ticking "always"
+  keeps the USB permission.
+- Switch the source from the stream HUD: long-press the gyroscope button (Auto -> Controller -> Device), or in
+  settings under Controller > Gyroscope. The choice is saved.
+
+Not verified on hardware yet: the Controller source with a real Switch Pro / DualSense / DS4 over USB (handshake,
+button and stick mapping of the rebuilt gamepad). The GameSir X3 Pro reports as a DualSense (054c:0ce6) with an IMU
+whose scale and bias differ from a DualSense, so its Controller source drifts; use the phone gyro with it.
+
 ## How it works
 
 - `src-tauri/inject/prelude.js` runs at document-start on every xbox.com page, then the userscript runs.
@@ -28,7 +60,9 @@ On Linux the default Tauri webview (WebKitGTK) is built without WebRTC, so xClou
 ## Status
 
 Working: window, userscript injection, WebRTC/H264 available, native HID bridge (not yet tested with a controller).
-Not started: Android target, keyboard/mouse input, the app's own UI.
+Android: runs on the phone, phone gyro with the controller verified; controller-gyro over USB written but not
+verified (see above).
+Not started: keyboard/mouse input, the app's own UI.
 
 ## Download
 

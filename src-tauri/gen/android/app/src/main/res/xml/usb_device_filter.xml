@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Controllers whose motion reports the userscript parses (same list as HidPlugin.SUPPORTED).
+     Plugging one in offers to open CloudPad; ticking "always" makes the USB permission stick. -->
+<resources>
+    <!-- Sony DualSense / DualSense Edge / DualShock 4 -->
+    <usb-device vendor-id="1356" product-id="3302" />
+    <usb-device vendor-id="1356" product-id="3570" />
+    <usb-device vendor-id="1356" product-id="1476" />
+    <usb-device vendor-id="1356" product-id="2508" />
+    <usb-device vendor-id="1356" product-id="2976" />
+    <!-- Nintendo Switch Pro Controller / Joy-Con -->
+    <usb-device vendor-id="1406" product-id="8201" />
+    <usb-device vendor-id="1406" product-id="8198" />
+    <usb-device vendor-id="1406" product-id="8199" />
+    <usb-device vendor-id="1406" product-id="8206" />
+</resources>

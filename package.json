@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "sync": "bun scripts/sync-userscript.ts",
-    "app": "bun run sync && cd src-tauri && cargo build && LD_LIBRARY_PATH=target/debug/build ./target/debug/cloudpad"
+    "app": "bun run sync && cd src-tauri && cargo build && LD_LIBRARY_PATH=target/debug/build ./target/debug/cloudpad",
+    "android": "bash scripts/android.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^3.0.0-alpha.3"

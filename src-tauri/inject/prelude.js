@@ -79,12 +79,21 @@
             this.productName = info.productName;
             this.collections = [];
             this.opened = false;
+            this.opening = null;
+            // The native side detached the OS driver to read it (Android): the page has no gamepad for it
+            this.exclusive = !!info.exclusive;
         }
 
-        async open() {
-            if (this.opened) {
-                return;
-            }
+        open() {
+            // Several callers (the gyro code, the gamepad rebuild below) may open it at once: one native open
+            this.opening = this.opening || this.openNative().catch(e => {
+                this.opening = null;
+                throw e;
+            });
+            return this.opening;
+        }
+
+        async openNative() {
             let last = -1;
             const callback = window.__TAURI_INTERNALS__.transformCallback(raw => {
                 // Motion samples: a late one is worthless, drop it instead of reordering
@@ -103,7 +112,12 @@
         }
 
         async close() {
+            // Held exclusively (Android): the gamepad rebuilt from these reports needs it open
+            if (this.exclusive) {
+                return;
+            }
             this.opened = false;
+            this.opening = null;
             await invoke('hid_close', { id: this.id });
         }
 
@@ -124,13 +138,29 @@
         event.device = device;
         hid.dispatchEvent(event);
     };
+    // Android: reading a controller takes it away from the system (see rebuildGamepad below), so it is only
+    // claimed when the user picks the controller as gyro source. Otherwise the controller stays a normal
+    // Android gamepad and the gyro comes from the phone, as with the Better xCloud app.
+    const isAndroid = /Android/.test(navigator.userAgent);
+    const wantsControllerGyro = () => {
+        try {
+            return window.BX_EXPOSED.gyroSource() === 'controller';
+        } catch (e) {
+            return false;
+        }
+    };
     const refresh = async () => {
+        if (isAndroid && !wantsControllerGyro()) {
+            // Keep what is already claimed (its rebuilt gamepad is the only way the page sees it now)
+            return [...devices.values()];
+        }
         const list = await invoke('hid_list');
         const seen = new Set(list.map(info => info.id));
         for (const [id, device] of devices) {
             if (!seen.has(id)) {
                 devices.delete(id);
                 device.opened = false;
+                device.opening = null;
                 hidEvent('disconnect', device);
             }
         }
@@ -139,10 +169,141 @@
                 const device = new NativeHidDevice(info);
                 devices.set(info.id, device);
                 hidEvent('connect', device);
+                device.exclusive && rebuildGamepad(device);
             }
         }
         return [...devices.values()];
     };
+
+    // Android: reading a controller's raw reports detaches its OS driver, so the page loses it as a gamepad.
+    // Rebuild a "standard" gamepad from the same reports and add it to navigator.getGamepads().
+    const virtualPads = [];
+    const nativeGetGamepads = Navigator.prototype.getGamepads;
+    const button = (pressed, value) => ({ pressed: !!pressed, touched: !!pressed, value: value === undefined ? (pressed ? 1 : 0) : value });
+    const byteAxis = v => Math.max(-1, Math.min(1, (v - 128) / 127));
+    const hatDpad = hat => [hat === 7 || hat === 0 || hat === 1, hat >= 3 && hat <= 5, hat >= 5 && hat <= 7, hat >= 1 && hat <= 3];
+
+    // Report -> { axes, buttons } in the standard layout, or null for reports without input
+    const parsers = {
+        nintendo(reportId, d, pad) {
+            if (reportId !== 0x30 || d.length < 11) {
+                return null;
+            }
+            const r = d[2], m = d[3], l = d[4];
+            const stick = o => [d[o] | ((d[o + 1] & 0x0f) << 8), (d[o + 1] >> 4) | (d[o + 2] << 4)];
+            const raw = [...stick(5), ...stick(8)];
+            // Centre from the first report (sticks at rest); range is close enough to Nintendo's factory one
+            pad.center = pad.center || raw.map(v => (Math.abs(v - 2048) < 400 ? v : 2048));
+            const axes = raw.map((v, i) => Math.max(-1, Math.min(1, (v - pad.center[i]) / 1500 * (i % 2 ? -1 : 1))));
+            // Positional, like an Xbox pad (what Chrome does for this controller): B A Y X
+            return {
+                axes,
+                buttons: [
+                    button(r & 0x04), button(r & 0x08), button(r & 0x01), button(r & 0x02),
+                    button(l & 0x40), button(r & 0x40), button(l & 0x80), button(r & 0x80),
+                    button(m & 0x01), button(m & 0x02), button(m & 0x08), button(m & 0x04),
+                    button(l & 0x02), button(l & 0x01), button(l & 0x08), button(l & 0x04),
+                    button(m & 0x10), button(m & 0x20),
+                ],
+            };
+        },
+        sony(reportId, d, pad, dualSense) {
+            if (reportId !== 0x01 || d.length < 10) {
+                return null;
+            }
+            // DualSense: sticks, L2, R2, counter, then buttons. DualShock 4: sticks, buttons, then L2, R2
+            const [face, shoulder, system, l2, r2] = dualSense ? [d[7], d[8], d[9], d[4], d[5]] : [d[4], d[5], d[6], d[7], d[8]];
+            const dpad = hatDpad(face & 0x0f);
+            return {
+                axes: [byteAxis(d[0]), byteAxis(d[1]), byteAxis(d[2]), byteAxis(d[3])],
+                buttons: [
+                    button(face & 0x20), button(face & 0x40), button(face & 0x10), button(face & 0x80),
+                    button(shoulder & 0x01), button(shoulder & 0x02), button(l2 > 30, l2 / 255), button(r2 > 30, r2 / 255),
+                    button(shoulder & 0x10), button(shoulder & 0x20), button(shoulder & 0x40), button(shoulder & 0x80),
+                    ...dpad.map(p => button(p)),
+                    button(system & 0x01), button(system & 0x02),
+                ],
+            };
+        },
+    };
+
+    const rebuildGamepad = device => {
+        const pad = { device, gamepad: null, center: null };
+        const parse = device.vendorId === 0x057e
+            ? (id, d) => parsers.nintendo(id, d, pad)
+            : (id, d) => parsers.sony(id, d, pad, device.productId === 0x0ce6 || device.productId === 0x0df2);
+        const onReport = e => {
+            const state = parse(e.reportId, new Uint8Array(e.data.buffer));
+            if (!state) {
+                return;
+            }
+            if (!pad.gamepad) {
+                // Take over the index of the system's gamepad for this controller (it goes away once claimed),
+                // so the game keeps it as the same player
+                const hex = n => n.toString(16).padStart(4, '0');
+                const natives = Array.from(nativeGetGamepads.call(navigator) || []).filter(Boolean);
+                const same = natives.find(g => g.id.toLowerCase().includes(hex(device.vendorId)) && g.id.toLowerCase().includes(hex(device.productId)));
+                const taken = new Set(natives.filter(g => g !== same).map(g => g.index));
+                virtualPads.forEach(p => p.gamepad && taken.add(p.gamepad.index));
+                let index = 0;
+                while (taken.has(index)) index++;
+                pad.gamepad = {
+                    id: device.productName + ' (Vendor: ' + device.vendorId.toString(16).padStart(4, '0') + ' Product: ' + device.productId.toString(16).padStart(4, '0') + ')',
+                    index,
+                    connected: true,
+                    mapping: 'standard',
+                    timestamp: performance.now(),
+                    axes: state.axes,
+                    buttons: state.buttons,
+                    vibrationActuator: null,
+                    hapticActuators: [],
+                };
+                virtualPads.push(pad);
+                const event = new Event('gamepadconnected');
+                event.gamepad = pad.gamepad;
+                window.dispatchEvent(event);
+                console.log('[cloudpad] gamepad rebuilt from HID: ' + pad.gamepad.id + ' #' + index);
+                return;
+            }
+            // A new object each time, like a real snapshot: pages compare timestamps and keep old ones
+            pad.gamepad = Object.assign({}, pad.gamepad, { timestamp: performance.now(), axes: state.axes, buttons: state.buttons });
+        };
+        device.addEventListener('inputreport', onReport);
+        const onDisconnect = e => {
+            if (e.device !== device) {
+                return;
+            }
+            hid.removeEventListener('disconnect', onDisconnect);
+            device.removeEventListener('inputreport', onReport);
+            virtualPads.splice(virtualPads.indexOf(pad) >>> 0, 1);
+            if (pad.gamepad) {
+                const event = new Event('gamepaddisconnected');
+                event.gamepad = Object.assign({}, pad.gamepad, { connected: false });
+                window.dispatchEvent(event);
+            }
+        };
+        hid.addEventListener('disconnect', onDisconnect);
+        device.open().then(() => {
+            // Full input reports (the gyro code asks for the same; asking twice is harmless)
+            if (device.vendorId === 0x057e) {
+                const sub = new Uint8Array([0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x03, 0x30]);
+                return device.sendReport(0x01, sub);
+            }
+        }).catch(e => console.warn('[cloudpad] gamepad rebuild: ' + e));
+    };
+
+    Navigator.prototype.getGamepads = function () {
+        const list = Array.from(nativeGetGamepads.call(this) || []);
+        for (const pad of virtualPads) {
+            if (pad.gamepad) {
+                while (list.length <= pad.gamepad.index) list.push(null);
+                list[pad.gamepad.index] = pad.gamepad;
+            }
+        }
+        while (list.length < 4) list.push(null);
+        return list;
+    };
+
     hid.getDevices = refresh;
     hid.requestDevice = async options => {
         const filters = (options && options.filters) || [];

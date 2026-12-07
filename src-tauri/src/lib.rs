@@ -1,5 +1,7 @@
 #[cfg(desktop)]
 mod auto_update;
+// Same commands on both: hidapi on desktop, the Kotlin USB plugin on Android
+#[cfg_attr(target_os = "android", path = "hid_android.rs")]
 mod hid;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -7,6 +9,9 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 const START_URL: &str = "https://www.xbox.com/play";
 // xCloud only streams to browsers it knows: present ourselves as Edge
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 Edg/146.0.0.0";
+
+#[cfg(target_os = "android")]
+const ANDROID_USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36";
 
 const PRELUDE: &str = include_str!("../inject/prelude.js");
 const USERSCRIPT: &str = include_str!("../inject/better-xcloud.user.js");
@@ -54,6 +59,9 @@ pub fn run() {
             .plugin(tauri_plugin_updater::Builder::new().build())
     };
 
+    #[cfg(target_os = "android")]
+    let builder = builder.runtime(tauri_runtime_wry::Wry::default()).plugin(hid::init());
+
     builder
         .invoke_handler(tauri::generate_handler![
             probe,
@@ -88,6 +96,10 @@ pub fn run() {
                 .title("CloudPad")
                 .inner_size(1280.0, 720.0)
                 .user_agent(USER_AGENT);
+
+            // The WebView's own UA carries "; wv", which xCloud treats as an unsupported browser
+            #[cfg(target_os = "android")]
+            let builder = builder.user_agent(ANDROID_USER_AGENT);
 
             builder.build()?;
 

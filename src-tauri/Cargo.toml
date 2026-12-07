@@ -39,6 +39,11 @@ tauri-plugin-updater = "3.0.0-alpha.3"
 tauri-plugin-dialog = { version = "3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }
 sys-locale = "0.3"
 
+# Android runs on the system WebView (wry). The phone has no WebHID: controller reports come from the
+# USB Host API in gen/android/.../HidPlugin.kt, reached through hid_android.rs
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-runtime-wry = "3.0.0-alpha.6"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
