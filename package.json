@@ -1,13 +1,14 @@
 {
   "name": "cloudpad",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "test": "bun test tests",
     "sync": "bun scripts/sync-userscript.ts",
     "app": "bun run sync && cd src-tauri && cargo build && LD_LIBRARY_PATH=target/debug/build ./target/debug/cloudpad",
     "android": "bash scripts/android.sh"
@@ -17,6 +18,8 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^3.0.0-alpha.6",
+    "@types/bun": "^1.4.5",
+    "playwright-core": "^1.66.0",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

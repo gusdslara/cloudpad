@@ -6,6 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.input.InputManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -13,7 +18,10 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
+import android.view.InputDevice
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -49,10 +57,19 @@ class FeatureReportArgs {
     var reportId: Int = 0
 }
 
+@InvokeArg
+class MotionStartArgs {
+    var phone: Boolean = false
+    lateinit var onSample: Channel
+}
+
 /**
  * Raw HID reports of motion-capable controllers plugged in by USB, for the page's `navigator.hid`
  * look-alike (inject/prelude.js). Android has no WebHID and apps cannot read /dev/hidraw, so the
  * controller's HID interface is claimed through the USB Host API instead.
+ *
+ * That is only the fallback. Android 12+ exposes the sensors of controllers its drivers know, by USB or
+ * Bluetooth, while they stay normal gamepads: see the motion* commands at the end.
  *
  * Claiming the interface detaches the kernel driver: while the gyro reads the controller, Android no
  * longer sees it as a gamepad. The prelude rebuilds the gamepad from the same reports.
@@ -72,6 +89,9 @@ class HidPlugin(private val activity: Activity) : Plugin(activity) {
         )
 
         private const val READ_TIMEOUT_MS = 100
+
+        /** Key of the phone's own sensors (input device ids are positive or -1) */
+        private const val PHONE = -100
     }
 
     private class Open(
@@ -135,7 +155,9 @@ class HidPlugin(private val activity: Activity) : Plugin(activity) {
     fun list(invoke: Invoke) {
         val devices = JSArray()
         for (device in usb.deviceList.values) {
-            if (!supported(device) || hidInterface(device) == null) {
+            // Android already gives us this controller's gyroscope: no need to take the controller away from it
+            val native = gamepads().any { it.vendorId == device.vendorId && it.productId == device.productId && gyroOf(it) != null }
+            if (!supported(device) || native || hidInterface(device) == null) {
                 continue
             }
             if (!usb.hasPermission(device)) {
@@ -297,5 +319,124 @@ class HidPlugin(private val activity: Activity) : Plugin(activity) {
             for (i in 1 until n) data.put(buf[i].toInt() and 0xff)
             invoke.resolve(JSObject().put("data", data) as JSObject)
         }
+    }
+
+    // ---------- Motion sensors exposed by Android ----------
+
+    private val sensorThread = HandlerThread("motion").apply { start() }
+    private val sensorHandler = Handler(sensorThread.looper)
+    private val inputManager = activity.getSystemService(Context.INPUT_SERVICE) as InputManager
+
+    // Touched only on sensorHandler
+    private val listeners = mutableMapOf<Int, Pair<SensorManager, SensorEventListener>>()
+    private var channel: Channel? = null
+    private var phone = false
+
+    init {
+        // Controllers paired or plugged in while playing
+        inputManager.registerInputDeviceListener(object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(id: Int) = refreshMotion()
+            override fun onInputDeviceChanged(id: Int) = refreshMotion()
+            override fun onInputDeviceRemoved(id: Int) = refreshMotion()
+        }, sensorHandler)
+    }
+
+    private fun gamepads(): List<InputDevice> = InputDevice.getDeviceIds().toList()
+        .mapNotNull { InputDevice.getDevice(it) }
+        .filter { !it.isVirtual && (it.supportsSource(InputDevice.SOURCE_GAMEPAD) || it.supportsSource(InputDevice.SOURCE_JOYSTICK) || (it.isExternal() && gyroOf(it) != null)) }
+
+    private fun InputDevice.isExternal() = Build.VERSION.SDK_INT >= 29 && isExternal
+
+    /** Android may list a controller's sensors as a device of their own, next to its gamepad */
+    private fun cleanName(device: InputDevice) = device.name.removeSuffix(" Motion Sensors").removeSuffix(" IMU")
+
+    private fun gyroOf(device: InputDevice): Sensor? =
+        if (Build.VERSION.SDK_INT >= 31) device.sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) else null
+
+    private fun listen(key: Int, manager: SensorManager, name: String, vendorId: Int, productId: Int, isPhone: Boolean) {
+        val gyro = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return
+        val accel = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            private var a: FloatArray? = null
+            override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
+            override fun onSensorChanged(event: SensorEvent) {
+                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                    a = event.values.copyOf(3)
+                    return
+                }
+                val out = channel ?: return
+                val toDeg = 180.0 / Math.PI
+                try {
+                    out.send(JSObject().apply {
+                        put("name", name)
+                        put("vendorId", vendorId)
+                        put("productId", productId)
+                        put("phone", isPhone)
+                        put("w", JSArray().apply { for (i in 0..2) put(event.values[i] * toDeg) })
+                        a?.let { v -> put("a", JSArray().apply { for (i in 0..2) put((v[i] / SensorManager.GRAVITY_EARTH).toDouble()) }) }
+                    })
+                } catch (e: Exception) {
+                    Log.w(TAG, "motion channel closed", e)
+                }
+            }
+        }
+        // 100 Hz: faster than any stream's frame rate, and below the limit that needs a permission
+        val ok = manager.registerListener(listener, gyro, 10_000, sensorHandler)
+        accel?.let { manager.registerListener(listener, it, 10_000, sensorHandler) }
+        listeners[key] = manager to listener
+        Log.i(TAG, "motion sensor of $name: $ok")
+    }
+
+    /** Runs on sensorHandler */
+    private fun refreshMotion() {
+        val wanted = if (channel == null) emptyList() else gamepads().filter { gyroOf(it) != null }
+        val keys = wanted.map { it.id }.toMutableSet()
+        if (channel != null && phone) keys.add(PHONE)
+        listeners.keys.filter { it !in keys }.forEach { key ->
+            listeners.remove(key)?.let { (manager, listener) -> manager.unregisterListener(listener) }
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (device in wanted) {
+                if (device.id !in listeners) listen(device.id, device.sensorManager, cleanName(device), device.vendorId, device.productId, false)
+            }
+        }
+        if (PHONE in keys && PHONE !in listeners) {
+            listen(PHONE, activity.getSystemService(Context.SENSOR_SERVICE) as SensorManager, Build.MODEL, 0, 0, true)
+        }
+    }
+
+    /** Every connected controller, and whether Android exposes a gyroscope for it */
+    @Command
+    fun motionList(invoke: Invoke) {
+        val list = JSArray()
+        for (device in gamepads()) {
+            list.put(JSObject().apply {
+                put("name", cleanName(device))
+                put("vendorId", device.vendorId)
+                put("productId", device.productId)
+                put("gyro", gyroOf(device) != null)
+            })
+        }
+        invoke.resolve(JSObject().put("controllers", list) as JSObject)
+    }
+
+    @Command
+    fun motionStart(invoke: Invoke) {
+        val args = invoke.parseArgs(MotionStartArgs::class.java)
+        sensorHandler.post {
+            channel = args.onSample
+            phone = args.phone
+            refreshMotion()
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun motionStop(invoke: Invoke) {
+        sensorHandler.post {
+            channel = null
+            refreshMotion()
+        }
+        invoke.resolve()
     }
 }

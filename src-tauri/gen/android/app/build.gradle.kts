@@ -14,16 +14,30 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Release key, outside the repo: ~/dev/keystores/cloudpad (or CLOUDPAD_SIGNING_PROPERTIES)
+val signingFile = file(System.getenv("CLOUDPAD_SIGNING_PROPERTIES") ?: "${System.getProperty("user.home")}/dev/keystores/cloudpad/release.properties")
+val signing = Properties().apply { if (signingFile.exists()) signingFile.inputStream().use { load(it) } }
+
 android {
     compileSdk = 37
     namespace = "dev.gusdslara.cloudpad"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "dev.gusdslara.cloudpad"
+        applicationId = "com.gusdslara.cloudpad"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (signingFile.exists()) {
+            create("release") {
+                storeFile = signingFile.parentFile.resolve(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +53,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                enable = true
             }
@@ -70,6 +85,7 @@ rust {
 }
 
 dependencies {
+    implementation(project(":gl-updater"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

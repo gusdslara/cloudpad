@@ -28,7 +28,7 @@ pub fn init() -> TauriPlugin<Runtime> {
         .build()
 }
 
-async fn run<T: DeserializeOwned>(hid: &Hid, command: &str, payload: Value) -> Result<T, String> {
+pub async fn run<T: DeserializeOwned>(hid: &Hid, command: &str, payload: Value) -> Result<T, String> {
     hid.0.run_mobile_plugin_async(command, payload).await.map_err(|e| e.to_string())
 }
 

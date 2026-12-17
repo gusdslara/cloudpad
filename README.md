@@ -29,22 +29,50 @@ Needs the Android SDK in `~/Android/Sdk`, NDK 28.2 and JDK 17 (paths can be over
 On Android the app runs on the system WebView (wry runtime) with a Chrome-for-Android user agent, landscape,
 full screen, screen kept on. Sign-in is kept by the WebView's own cookie store.
 
-### Gyro on Android
+## Gyro
 
-- **Default (gyro source Auto or Device):** the controller is left alone, so Android keeps it as a normal gamepad, and
-  the gyro comes from the phone's own sensors, added on top of the real right stick. This is the tested setup
-  (GameSir X3 Pro clamped to the phone).
-- **Gyro source Controller:** the app reads the controller's raw USB reports (`HidPlugin.kt`, USB Host API) and feeds
-  them to the same `navigator.hid` look-alike as on desktop. Claiming the USB interface detaches Android's driver, so
-  `prelude.js` rebuilds a standard gamepad from the same reports. Android does not give the controller back until it
-  is unplugged and plugged in again. Plugging a supported controller offers to open CloudPad; ticking "always"
-  keeps the USB permission.
-- Switch the source from the stream HUD: long-press the gyroscope button (Auto -> Controller -> Device), or in
-  settings under Controller > Gyroscope. The choice is saved.
+Turn it on with the gyroscope button of the stream menu (long-press it to change the sensor), or in the settings under
+Controller > Gyroscope, which also show the sensors in use.
 
-Not verified on hardware yet: the Controller source with a real Switch Pro / DualSense / DS4 over USB (handshake,
-button and stick mapping of the rebuilt gamepad). The GameSir X3 Pro reports as a DualSense (054c:0ce6) with an IMU
-whose scale and bias differ from a DualSense, so its Controller source drifts; use the phone gyro with it.
+**Sensor source**
+
+- **Auto** (default): whichever is being moved, the controller or the phone. A controller clamped to the phone moves
+  together with it, and the phone's sensor is used then.
+- **Device:** the phone's own sensors (`devicemotion`; if the WebView stays silent, read natively).
+- **Controller:** only the controller.
+
+**How a controller's gyro is reached**
+
+| System | Path | Controllers |
+| --- | --- | --- |
+| Android 12+ | `InputDevice` sensors (`HidPlugin.kt`, `motion*`), USB or Bluetooth | Any whose gyro Android exposes |
+| Android, fallback | Raw USB reports, only with the source set to Controller | DualShock 4, DualSense, Switch Pro, Joy-Con |
+| Linux | evdev sensors (`motion.rs`), USB or Bluetooth | Any whose gyro the kernel exposes |
+| Linux | Raw HID reports (`hid.rs`), USB or Bluetooth | DualShock 4, DualSense, Switch Pro, Joy-Con |
+| Browser (userscript alone) | WebHID in desktop Chromium, else `devicemotion` | Same list as raw HID |
+
+Controllers without a gyro (Xbox ones) and controllers whose gyro the system does not expose use the phone's. Many
+third-party controllers only send it in Switch or PlayStation mode. An Android app cannot read raw Bluetooth reports, so
+on Android 11 and older a Bluetooth controller's gyro is out of reach.
+
+On Linux the .deb and .rpm install `linux/70-cloudpad.rules`, which gives access to the sensors. With the AppImage copy
+it to `/etc/udev/rules.d/` and reconnect the controller.
+
+**Output**
+
+- **Stick:** moves the right (aim) or left (steering) stick.
+- **Touch:** drags on the screen, for games with their own touch UI (Fortnite), or rides on the finger that is aiming.
+- **Auto** (default): Touch in those games while they are played by touch, Stick otherwise.
+
+## Stream quality
+
+Settings > Server/Stream: target resolution (720p, 1080p, 1080p HQ), visual quality (H.264 profile) and maximum bitrate.
+The app starts at 1080p HQ and High; changes apply to the next stream. The server has the last word.
+
+## Tests
+
+`bun run test` runs the real prelude and userscript in Chromium with fake sensors and a fake stream
+(`CHROME_PATH` picks the browser).
 
 ## How it works
 
@@ -59,12 +87,14 @@ On Linux the default Tauri webview (WebKitGTK) is built without WebRTC, so xClou
 
 ## Status
 
-Working: window, userscript injection, WebRTC/H264 available, native HID bridge (not yet tested with a controller).
-Android: runs on the phone, phone gyro with the controller verified; controller-gyro over USB written but not
-verified (see above).
+Working: window, userscript injection, WebRTC/H264, gyro by touch and stick, stream quality settings.
+Not verified on hardware yet: controllers' own gyro (Android sensors, evdev, raw USB on Android).
 Not started: keyboard/mouse input, the app's own UI.
 
 ## Download
+
+Android (arm64, 7.0+): [apps.gustavolara.pro](https://apps.gustavolara.pro) and Releases; updates itself (gl-updater).
+`bunx tauri android build --apk --target aarch64` builds the release APK, signed with `~/dev/keystores/cloudpad`.
 
 Linux builds (AppImage, .deb, .rpm) are on [Releases](https://github.com/gusdslara/cloudpad/releases) and on
 [apps.gustavolara.pro](https://apps.gustavolara.pro). The auto-updater installs AppImage updates. There is no Windows

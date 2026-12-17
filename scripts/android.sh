@@ -16,7 +16,7 @@ bun run sync
 bunx tauri android build --debug --apk --target aarch64
 apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 adb "${serial[@]}" install -r "$apk"
-adb "${serial[@]}" shell am start -n dev.gusdslara.cloudpad/.MainActivity
+adb "${serial[@]}" shell am start -n com.gusdslara.cloudpad/dev.gusdslara.cloudpad.MainActivity
 # Page console, the HID bridge and Rust output (Ctrl+C stops following, the app keeps running)
 adb "${serial[@]}" logcat -c
 adb "${serial[@]}" logcat -v time -s 'Tauri/Console:*' 'CloudPad/Hid:*' 'RustStdoutStderr:*' 'chromium:*'

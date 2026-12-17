@@ -12,6 +12,9 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.cloudpad"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- Auto-update from apps.gustavolara.pro (gl-updater) -->
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="cloudpad" />
+
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"

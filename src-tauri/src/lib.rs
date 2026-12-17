@@ -3,6 +3,9 @@ mod auto_update;
 // Same commands on both: hidapi on desktop, the Kotlin USB plugin on Android
 #[cfg_attr(target_os = "android", path = "hid_android.rs")]
 mod hid;
+// Motion sensors exposed by the system itself: evdev on Linux, InputDevice sensors on Android
+#[cfg_attr(target_os = "android", path = "motion_android.rs")]
+mod motion;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
@@ -69,9 +72,13 @@ pub fn run() {
             hid::hid_open,
             hid::hid_close,
             hid::hid_send_report,
-            hid::hid_feature_report
+            hid::hid_feature_report,
+            motion::motion_list,
+            motion::motion_start,
+            motion::motion_stop
         ])
         .manage(hid::HidState::default())
+        .manage(motion::MotionState::default())
         .setup(|app| {
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(START_URL.parse().unwrap()))
                 .initialization_script(injected_script())

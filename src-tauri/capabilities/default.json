@@ -12,7 +12,10 @@
     "allow-hid-open",
     "allow-hid-close",
     "allow-hid-send-report",
-    "allow-hid-feature-report"
+    "allow-hid-feature-report",
+    "allow-motion-list",
+    "allow-motion-start",
+    "allow-motion-stop"
   ],
   "remote": {
     "urls": [

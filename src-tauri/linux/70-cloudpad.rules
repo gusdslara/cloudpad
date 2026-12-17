@@ -1,0 +1,8 @@
+# Lets the logged-in user read controllers' motion sensors (CloudPad gyro), by USB or Bluetooth.
+# Sensors exposed by the kernel drivers (hid-playstation, hid-nintendo, hid-steam...)
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_ACCELEROMETER}=="1", TAG+="uaccess"
+# Raw reports: Sony (DualShock 4, DualSense) and Nintendo (Switch Pro, Joy-Con)
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", TAG+="uaccess"

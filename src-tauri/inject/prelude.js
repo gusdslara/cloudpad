@@ -138,9 +138,9 @@
         event.device = device;
         hid.dispatchEvent(event);
     };
-    // Android: reading a controller takes it away from the system (see rebuildGamepad below), so it is only
-    // claimed when the user picks the controller as gyro source. Otherwise the controller stays a normal
-    // Android gamepad and the gyro comes from the phone, as with the Better xCloud app.
+    // Android: reading a controller's raw USB reports takes it away from the system (see rebuildGamepad below).
+    // It is the last resort, for controllers whose sensors Android itself does not expose (the native side leaves
+    // the others out of the list), and only when the user picks the controller as gyro source.
     const isAndroid = /Android/.test(navigator.userAgent);
     const wantsControllerGyro = () => {
         try {
@@ -303,6 +303,81 @@
         while (list.length < 4) list.push(null);
         return list;
     };
+
+    // Motion sensors the operating system itself exposes, whatever the controller and its connection (USB or
+    // Bluetooth): Android 12+ InputDevice sensors, Linux evdev. The controller stays a normal gamepad.
+    // The phone's own sensor comes from the page (devicemotion); the native one takes over if that stays silent.
+    const DEG = Math.PI / 180;
+    let motionOn = false, motionPhone = false, motionActiveSince = 0, pageMotionAt = 0, motionBusy = false;
+    window.addEventListener('devicemotion', e => {
+        const r = e.rotationRate;
+        r && (r.alpha != null || r.beta != null || r.gamma != null) && (pageMotionAt = performance.now());
+    }, { passive: true });
+
+    const onMotionSample = raw => {
+        const m = raw && raw.message;
+        if (!m || !m.w || !window.BX_EXPOSED) {
+            return;
+        }
+        let [x, y, z] = m.w;
+        let [ax, ay, az] = m.a || [];
+        if (m.phone) {
+            if (!motionPhone) {
+                return;
+            }
+            // Device axes -> screen axes
+            const angle = ((screen.orientation && screen.orientation.angle) || 0) * DEG;
+            const c = Math.cos(angle), s = Math.sin(angle);
+            [x, y] = [c * x - s * y, s * x + c * y];
+            m.a && ([ax, ay] = [c * ax - s * ay, s * ax + c * ay]);
+        } else if (m.vendorId === 0x057e) {
+            // Nintendo: +X forward, +Y left, +Z up. Everyone else: +X right, +Y up, +Z to the player
+            [x, y, z] = [-y, z, -x];
+            m.a && ([ax, ay, az] = [-ay, az, -ax]);
+        }
+        const sample = { wx: x, wy: y, wz: z, source: m.phone ? 'device' : 'controller', name: m.name };
+        m.a && Object.assign(sample, { gx: ax, gy: ay, gz: az });
+        window.BX_EXPOSED.feedGyroData(sample);
+    };
+
+    let lastControllers = '';
+    const updateMotion = async () => {
+        if (motionBusy || !window.BX_EXPOSED || !window.BX_EXPOSED.isGyroActive) {
+            return;
+        }
+        motionBusy = true;
+        try {
+            const controllers = await invoke('motion_list');
+            const key = JSON.stringify(controllers);
+            if (key !== lastControllers) {
+                lastControllers = key;
+                console.log('[cloudpad] controllers ' + key);
+                window.BX_EXPOSED.setGyroControllers(controllers.map(c => ({ name: c.name, gyro: c.gyro })));
+            }
+
+            const now = performance.now();
+            const active = window.BX_EXPOSED.isGyroActive() && !document.hidden;
+            motionActiveSince = active ? (motionActiveSince || now) : 0;
+            const phone = active && isAndroid && now - motionActiveSince > 1500 && now - pageMotionAt > 1500;
+            if (active !== motionOn || phone !== motionPhone) {
+                motionOn = active;
+                motionPhone = phone;
+                if (active) {
+                    const callback = window.__TAURI_INTERNALS__.transformCallback(onMotionSample);
+                    await invoke('motion_start', { phone, onSample: '__CHANNEL__:' + callback });
+                } else {
+                    await invoke('motion_stop');
+                }
+            }
+        } catch (e) {
+            motionOn = motionPhone = false;
+            console.warn('[cloudpad] motion ' + e);
+        } finally {
+            motionBusy = false;
+        }
+    };
+    setInterval(updateMotion, 1000);
+    document.addEventListener('visibilitychange', updateMotion);
 
     hid.getDevices = refresh;
     hid.requestDevice = async options => {
