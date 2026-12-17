@@ -1,6 +1,6 @@
 [package]
 name = "cloudpad"
-version = "0.2.0"
+version = "0.2.1"
 description = "xCloud client with Better xCloud and gyro aiming built in"
 authors = ["Gustavo Lara"]
 edition = "2024"

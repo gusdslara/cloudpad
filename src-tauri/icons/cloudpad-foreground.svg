@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g transform="translate(512 512) scale(0.64) translate(-512 -462)"><!-- cloud -->
+  <path fill="#f3f7f2" d="M300 760c-92 0-166-72-166-162 0-84 64-152 146-161 22-111 120-195 238-195 99 0 184 59 222 146 8-1 16-1 24-1 103 0 186 83 186 186s-83 187-186 187H300z"/>
+  <!-- gamepad cut into the cloud -->
+  <g fill="#14361f">
+    <rect x="322" y="520" width="44" height="140" rx="14"/>
+    <rect x="274" y="568" width="140" height="44" rx="14"/>
+    <circle cx="660" cy="552" r="38"/>
+    <circle cx="728" cy="620" r="38"/>
+  </g>
+  <!-- gyro arcs -->
+  <g fill="none" stroke="#4ade80" stroke-width="30" stroke-linecap="round">
+    <path d="M512 214a300 300 0 0 1 252 138"/>
+    <path d="M512 150a364 364 0 0 1 306 168"/>
+  </g>
+</g></svg>
