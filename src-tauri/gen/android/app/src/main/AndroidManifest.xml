@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The game's rumble on the phone and on controllers (Better xCloud's device vibration) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Controllers plugged in by USB, read raw for their motion sensors (HidPlugin.kt) -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 

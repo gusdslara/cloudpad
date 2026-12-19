@@ -1,4 +1,5 @@
-// Runs at document-start on every page of the main window, before the userscript.
+// Runs at document-start on every page of the main window, before the two scripts: the official Better xCloud
+// and the BX Gyro add-on (window.BX_GYRO), which this feeds with the native sensors.
 // Returns true when the userscript should run on this page.
 (() => {
     if (window.top !== window || !/(^|\.)xbox\.com$/.test(location.hostname)) {
@@ -66,6 +67,221 @@
         }
     };
     window.CLOUDPAD = { invoke };
+
+    // Better xCloud's AppInterface, as its own Android app provides it (same methods, same behavior), so the
+    // official script's app features work here: vibration, device shortcuts, screenshots, home screen shortcuts,
+    // mouse & keyboard with a captured mouse. Android only: on desktop Chromium does all of this natively.
+    if (/Android/.test(navigator.userAgent)) {
+        const device = (method, args) => invoke('device_call', { method, args }).catch(e => {
+            console.warn('[cloudpad] ' + method + ': ' + e);
+            return null;
+        });
+        const toast = text => device('toast', { action: text });
+        // Read when needed: <html> may not exist yet
+        const isPt = () => ((document.documentElement && document.documentElement.lang) || navigator.language || '').toLowerCase().startsWith('pt');
+
+        // Deep links (home screen shortcuts): Better xCloud reads one once, when the page is ready
+        const LINK_KEY = 'CloudPad.DeepLink';
+        let deepLink = sessionStorage.getItem(LINK_KEY);
+        sessionStorage.removeItem(LINK_KEY);
+        let linkAsked = false;
+        const parseLink = link => {
+            try {
+                const url = new URL(link);
+                return JSON.stringify({ host: url.host.toUpperCase(), data: url.pathname.split('/').filter(Boolean).map(decodeURIComponent) });
+            } catch (e) {
+                return null;
+            }
+        };
+        const onLink = link => {
+            const data = link && parseLink(link);
+            if (!data) {
+                return;
+            }
+            if (!linkAsked) {
+                deepLink = data;
+            } else {
+                // Asked already (or the app was running): start over with it
+                sessionStorage.setItem(LINK_KEY, data);
+                location.reload();
+            }
+        };
+        device('takeDeepLink').then(r => onLink(r && r.link));
+        setInterval(() => document.hidden || device('takeDeepLink').then(r => onLink(r && r.link)), 2000);
+
+        // Mouse capture: Better xCloud connects to its app's pointer server on ws://localhost:<port>. Here the
+        // native side streams the same binary messages and this socket stands in for the server.
+        const POINTER_PORT = 9269;
+        let pointerSocket = null;
+        const NativeWebSocket = window.WebSocket;
+        class PointerSocket extends EventTarget {
+            constructor(url) {
+                super();
+                this.url = url;
+                this.binaryType = 'arraybuffer';
+                this.readyState = 0;
+                pointerSocket = this;
+                setTimeout(() => {
+                    this.readyState = 1;
+                    this.dispatchEvent(new Event('open'));
+                    // Protocol version 2, what Better xCloud requires
+                    this.deliver(Uint8Array.of(127, 0, 2).buffer);
+                }, 0);
+            }
+            deliver(buffer) {
+                this.readyState === 1 && this.dispatchEvent(new MessageEvent('message', { data: buffer }));
+            }
+            send() {}
+            close() {
+                if (this.readyState === 3) {
+                    return;
+                }
+                this.readyState = 3;
+                pointerSocket === this && (pointerSocket = null);
+                device('stopPointerCapture');
+                this.dispatchEvent(new CloseEvent('close'));
+            }
+        }
+        window.WebSocket = new Proxy(NativeWebSocket, {
+            construct(target, args) {
+                return String(args[0]).replace(/\/$/, '') === 'ws://localhost:' + POINTER_PORT ? new PointerSocket(args[0]) : new target(...args);
+            },
+        });
+        const onPointer = raw => {
+            const b = raw && raw.message && raw.message.b;
+            b && pointerSocket && pointerSocket.deliver(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer);
+        };
+
+        const playLink = path => {
+            // /play/games/<slug>/<productId>
+            const m = String(path).match(/games\/([^/]+)\/([^/?#]+)/);
+            return m && { slug: m[1], id: m[2] };
+        };
+
+        // Links that leave xCloud open in the user's browser
+        const nativeOpen = window.open;
+        window.open = function (url) {
+            try {
+                const u = new URL(url, location.href);
+                if (!/(^|\.)(xbox|live|microsoft|microsoftonline)\.com$/.test(u.hostname)) {
+                    device('openUrl', { url: u.href });
+                    return null;
+                }
+            } catch (e) {}
+            return nativeOpen.apply(this, arguments);
+        };
+
+        window.AppInterface = {
+            startPointerServer: () => POINTER_PORT,
+            requestPointerCapture: () => {
+                const callback = window.__TAURI_INTERNALS__.transformCallback(onPointer);
+                invoke('device_pointer_capture', { onEvent: '__CHANNEL__:' + callback }).catch(e => console.warn('[cloudpad] pointer ' + e));
+            },
+            releasePointerCapture: () => device('stopPointerCapture'),
+
+            vibrate: (json, intensity) => device('vibrate', { json, intensity }),
+            runShortcut: action => device('runShortcut', { action }),
+            saveScreenshot: (name, data) => {
+                const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+                device('saveImage', { name: (name || 'xcloud') + '-' + stamp + '.png', data, folder: 'CloudPad' })
+                    .then(r => r !== null && toast(isPt() ? 'Captura salva em Imagens/CloudPad' : 'Screenshot saved to Pictures/CloudPad'));
+            },
+
+            closeApp: () => device('closeApp'),
+            openAppSettings: () => device('openAppSettings'),
+            getDeepLinkData: () => {
+                linkAsked = true;
+                return deepLink || '{}';
+            },
+
+            createShortcut: path => {
+                const game = playLink(path);
+                if (!game) {
+                    return;
+                }
+                const title = (document.querySelector('h1') || {}).textContent || document.title.split('|')[0].trim() || game.slug;
+                const image = document.querySelector('meta[property="og:image"]');
+                device('createShortcut', {
+                    id: 'play-' + game.id,
+                    label: title.trim(),
+                    link: 'cloudpad://PLAY/' + encodeURIComponent(game.slug) + '/' + encodeURIComponent(game.id),
+                    iconUrl: image ? image.content : null,
+                });
+            },
+            createConsoleShortcut: (serverId, deviceName, optionsJson) => {
+                let resolution = '1080p';
+                try {
+                    resolution = JSON.parse(optionsJson).resolution || resolution;
+                } catch (e) {}
+                device('createShortcut', {
+                    id: 'remote-' + serverId,
+                    label: deviceName || 'Xbox',
+                    link: 'cloudpad://REMOTE_PLAY/' + encodeURIComponent(serverId) + '/' + encodeURIComponent(resolution),
+                });
+            },
+            // The game's art from the store catalog, to the gallery (Pictures/CloudPad/<game>)
+            downloadWallpapers: async (titleSlug, productId) => {
+                try {
+                    const res = await fetch('https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=' + encodeURIComponent(productId) + '&market=US&languages=en-us');
+                    const images = (((await res.json()).Products || [])[0] || {}).LocalizedProperties[0].Images || [];
+                    const wanted = images.filter(i => ['SuperHeroArt', 'TitledHeroArt', 'Screenshot'].includes(i.ImagePurpose));
+                    let n = 0;
+                    for (const img of wanted) {
+                        const url = img.Uri.startsWith('//') ? 'https:' + img.Uri : img.Uri;
+                        const r = await device('saveImage', { url, name: titleSlug + '-' + img.ImagePurpose + '-' + (++n) + '.jpg', folder: 'CloudPad/' + titleSlug });
+                        r === null && n--;
+                    }
+                    toast((isPt() ? 'Papéis de parede salvos: ' : 'Wallpapers saved: ') + n);
+                } catch (e) {
+                    toast(isPt() ? 'Não foi possível baixar as imagens' : 'Could not download the images');
+                }
+            },
+            openTrueAchievementsLink: (override, xboxTitleId, id) => {
+                const url = override && id ? 'https://www.trueachievements.com/a' + id + '/achievement.htm'
+                    : 'https://www.trueachievements.com/deeplink/' + (xboxTitleId || '');
+                device('openUrl', { url });
+            },
+            showToast: text => toast(text),
+
+            // Better xCloud tells its app what happens; the stream's start and end matter here
+            onStreamPlaying: () => device('setPlaying', { playing: true }),
+            onStreamStopped: () => device('setPlaying', { playing: false }),
+            onDialogShown: () => {},
+            onDialogDismissed: () => {},
+            onEvent: () => {},
+            onEventBus: () => {},
+        };
+
+        // Controller rumble: when this WebView's gamepads have no vibrationActuator, the game's rumble goes to the
+        // controller through Android (12+), whatever the connection
+        if (typeof Gamepad !== 'undefined' && !('vibrationActuator' in Gamepad.prototype)) {
+            let nativeRumble = false;
+            device('rumbleInfo').then(r => (nativeRumble = !!(r && r.controllers)));
+            setInterval(() => device('rumbleInfo').then(r => (nativeRumble = !!(r && r.controllers))), 5000);
+            const actuator = {
+                type: 'dual-rumble',
+                effects: ['dual-rumble'],
+                canPlayEffectType: type => type === 'dual-rumble',
+                playEffect(type, params) {
+                    if (type !== 'dual-rumble' || !params) {
+                        return Promise.resolve('invalid-parameter');
+                    }
+                    device('rumble', { strong: params.strongMagnitude || 0, weak: params.weakMagnitude || 0, duration: Math.round(params.duration || 0) });
+                    return Promise.resolve('complete');
+                },
+                reset() {
+                    device('rumble', { strong: 0, weak: 0, duration: 0 });
+                    return Promise.resolve('complete');
+                },
+            };
+            Object.defineProperty(Gamepad.prototype, 'vibrationActuator', {
+                configurable: true,
+                get() {
+                    return nativeRumble ? actuator : null;
+                },
+            });
+        }
+    }
 
     // navigator.hid backed by the native side: same API the userscript's gyro code uses, minus the chooser
     const devices = new Map();
@@ -144,7 +360,7 @@
     const isAndroid = /Android/.test(navigator.userAgent);
     const wantsControllerGyro = () => {
         try {
-            return window.BX_EXPOSED.gyroSource() === 'controller';
+            return window.BX_GYRO.source() === 'controller';
         } catch (e) {
             return false;
         }
@@ -316,7 +532,7 @@
 
     const onMotionSample = raw => {
         const m = raw && raw.message;
-        if (!m || !m.w || !window.BX_EXPOSED) {
+        if (!m || !m.w || !window.BX_GYRO) {
             return;
         }
         let [x, y, z] = m.w;
@@ -337,12 +553,12 @@
         }
         const sample = { wx: x, wy: y, wz: z, source: m.phone ? 'device' : 'controller', name: m.name };
         m.a && Object.assign(sample, { gx: ax, gy: ay, gz: az });
-        window.BX_EXPOSED.feedGyroData(sample);
+        window.BX_GYRO.feed(sample);
     };
 
     let lastControllers = '';
     const updateMotion = async () => {
-        if (motionBusy || !window.BX_EXPOSED || !window.BX_EXPOSED.isGyroActive) {
+        if (motionBusy || !window.BX_GYRO) {
             return;
         }
         motionBusy = true;
@@ -352,11 +568,11 @@
             if (key !== lastControllers) {
                 lastControllers = key;
                 console.log('[cloudpad] controllers ' + key);
-                window.BX_EXPOSED.setGyroControllers(controllers.map(c => ({ name: c.name, gyro: c.gyro })));
+                window.BX_GYRO.setControllers(controllers.map(c => ({ name: c.name, gyro: c.gyro })));
             }
 
             const now = performance.now();
-            const active = window.BX_EXPOSED.isGyroActive() && !document.hidden;
+            const active = window.BX_GYRO.isActive() && !document.hidden;
             motionActiveSince = active ? (motionActiveSince || now) : 0;
             const phone = active && isAndroid && now - motionActiveSince > 1500 && now - pageMotionAt > 1500;
             if (active !== motionOn || phone !== motionPhone) {
@@ -448,6 +664,7 @@
         console.log('[cloudpad] state ' + JSON.stringify({
             injectedAt,
             bx: typeof window.BX_EXPOSED,
+            bxGyro: window.BX_GYRO ? window.BX_GYRO.version : null,
             bxElements: document.querySelectorAll('[class*=bx-]').length,
             video: (() => { try { const b = JSON.parse(localStorage.getItem('BetterXcloud') || '{}'); return b['stream.video.resolution'] + ' / ' + b['stream.video.codecProfile']; } catch (e) { return String(e); } })(),
         }));
@@ -457,7 +674,7 @@
     let lastGyro = '';
     setInterval(() => {
         try {
-            const full = window.BX_EXPOSED.gyroDebug();
+            const full = window.BX_GYRO.debug();
             const line = full.replace(/\d+ reports|sent \d+|\d+ms|[-\d.]+\/[-\d.]+ dps|stick [-\d.]+\/[-\d.]+/g, '~');
             if (line !== lastGyro || full.includes('hook yes')) {
                 lastGyro = line;

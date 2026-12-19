@@ -6,6 +6,9 @@ mod hid;
 // Motion sensors exposed by the system itself: evdev on Linux, InputDevice sensors on Android
 #[cfg_attr(target_os = "android", path = "motion_android.rs")]
 mod motion;
+// Better xCloud's AppInterface (the official Android app's): vibration, shortcuts, screenshots, mouse capture...
+#[cfg_attr(target_os = "android", path = "device_android.rs")]
+mod device;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
@@ -17,16 +20,36 @@ const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 const ANDROID_USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36";
 
 const PRELUDE: &str = include_str!("../inject/prelude.js");
+// The official Better xCloud release, unmodified, then the BX Gyro add-on (scripts/sync-userscript.ts)
 const USERSCRIPT: &str = include_str!("../inject/better-xcloud.user.js");
+const ADDON: &str = include_str!("../inject/bx-gyro.user.js");
 
 fn injected_script() -> String {
     // The runtime may run this before the <html> element exists, and the userscript needs it
     // (a userscript manager's document-start guarantees it). Wait for the element: the observer
     // fires before the page's first script runs.
+    // What Better xCloud's Android app sets before the script: no update check (CloudPad pins the version and
+    // ships it), and the device, which picks the recommended settings for this model
+    let flags = serde_json::json!({ "CheckForUpdate": false, "DeviceInfo": device::device_info() });
     format!(
         r#"if ({prelude}) {{
     const run = function () {{
+        window.BX_FLAGS = Object.assign(window.BX_FLAGS || {{}}, {flags});
+        // One failing must not stop the other
+        try {{
+            (function () {{
 {userscript}
+            }})();
+        }} catch (e) {{
+            console.error('[cloudpad] better-xcloud', e);
+        }}
+        try {{
+            (function () {{
+{addon}
+            }})();
+        }} catch (e) {{
+            console.error('[cloudpad] bx-gyro', e);
+        }}
     }};
     if (document.documentElement) {{
         run();
@@ -40,7 +63,9 @@ fn injected_script() -> String {
     }}
 }}"#,
         prelude = PRELUDE.trim_end(),
-        userscript = USERSCRIPT
+        userscript = USERSCRIPT,
+        addon = ADDON,
+        flags = flags
     )
 }
 
@@ -63,7 +88,7 @@ pub fn run() {
     };
 
     #[cfg(target_os = "android")]
-    let builder = builder.runtime(tauri_runtime_wry::Wry::default()).plugin(hid::init());
+    let builder = builder.runtime(tauri_runtime_wry::Wry::default()).plugin(hid::init()).plugin(device::init());
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -75,12 +100,16 @@ pub fn run() {
             hid::hid_feature_report,
             motion::motion_list,
             motion::motion_start,
-            motion::motion_stop
+            motion::motion_stop,
+            device::device_call,
+            device::device_pointer_capture
         ])
         .manage(hid::HidState::default())
         .manage(motion::MotionState::default())
         .setup(|app| {
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(START_URL.parse().unwrap()))
+                // Test builds (--features inspect): chrome://inspect can attach
+                .devtools(cfg!(feature = "inspect"))
                 .initialization_script(injected_script())
                 // Never log query strings or fragments: sign-in URLs carry the account and one-time codes
                 .on_page_load(|_, payload| {

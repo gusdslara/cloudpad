@@ -1,8 +1,10 @@
 # CloudPad (working name)
 
-xCloud client built with Tauri 3 (alpha) on Chromium (CEF). Ships the
-[better-xcloud fork](https://github.com/gusdslara/better-xcloud) userscript (MIT, original by redphx) built in,
-so there is no Tampermonkey, no custom-script field and no manual opt-out of `play.xbox.com`.
+xCloud client built with Tauri 3 (alpha) on Chromium (CEF) and, on Android, the system WebView. Ships the
+**official, unmodified** [Better xCloud](https://github.com/redphx/better-xcloud) (MIT, by redphx) plus the
+[BX Gyro add-on](https://github.com/gusdslara/better-xcloud/tree/main/addon) built in, so there is no Tampermonkey,
+no custom-script field and no manual opt-out of `play.xbox.com`. On Android it also provides what Better xCloud's own
+Android app provides (`AppInterface`), so the app-only features of the script work here too.
 
 ## Run (desktop)
 
@@ -11,8 +13,8 @@ bun install
 bun run app
 ```
 
-`bun run app` copies the userscript from `../better-xcloud/dist` (set `BX_USERSCRIPT` to use another file),
-builds and opens the window. The first build downloads CEF (about 1.4 GB on disk).
+`bun run app` downloads the pinned official Better xCloud release (checked against its SHA-256), builds the add-on
+from `../better-xcloud/addon` (`BX_GYRO_DIR` or `BX_GYRO_USERSCRIPT` override it), builds and opens the window. The first build downloads CEF (about 1.4 GB on disk).
 
 ## Run (Android)
 
@@ -64,6 +66,32 @@ it to `/etc/udev/rules.d/` and reconnect the controller.
 - **Touch:** drags on the screen, for games with their own touch UI (Fortnite), or rides on the finger that is aiming.
 - **Auto** (default): Touch in those games while they are played by touch, Stick otherwise.
 
+## Better xCloud integration
+
+Better xCloud changes its behavior when its Android app's `window.AppInterface` is present. CloudPad defines it on
+Android (`inject/prelude.js` → `device_call` → `DevicePlugin.kt`), with the same methods, so these work as in that app:
+
+| Better xCloud feature | Without the app (browser) | CloudPad Android |
+| --- | --- | --- |
+| Device vibration (game rumble on the phone) | Not available | Phone vibrator, amplitude from the motors |
+| Controller rumble | Gamepad API | Gamepad API, or Android's controller vibrators (12+) when the WebView has none |
+| Mouse & keyboard | Pointer lock | Captured mouse (`requestPointerCapture`) over Better xCloud's pointer protocol v2 |
+| Shortcuts: volume, mute, brightness | Not available | System volume, window brightness |
+| Screenshot | Download | Saved to Pictures/CloudPad |
+| Game page: Shortcut / Wallpaper buttons | Hidden | Home screen shortcut (deep link `cloudpad://PLAY/...`), store art to Pictures/CloudPad/<game> |
+| Remote Play console shortcut | Hidden | Home screen shortcut (`cloudpad://REMOTE_PLAY/...`) |
+| App settings button, Close app (guide menu) | Hidden | Android app settings, closes the app |
+| Suggested settings for this device | Generic | By brand/board/model (`BX_FLAGS.DeviceInfo`) |
+| Links that leave xCloud (TrueAchievements, help) | New tab | System browser |
+| Stream start/end | | 60 Hz display mode while playing |
+
+On desktop `AppInterface` is left undefined: Chromium does pointer lock, downloads and rumble itself, and Better
+xCloud's Android path would replace pointer lock.
+
+The add-on (gyro, touch output, toggle button) adds a section to Better xCloud's Controller tab and only uses
+`BX_EXPOSED` and `BxEventBus`; it works the same in a browser, in Better xCloud's Android app (Custom script field)
+and here, where the native sensors feed it through `window.BX_GYRO`.
+
 ## Stream quality
 
 Settings > Server/Stream: target resolution (720p, 1080p, 1080p HQ), visual quality (H.264 profile) and maximum bitrate.
@@ -76,7 +104,8 @@ The app starts at 1080p HQ and High; changes apply to the next stream. The serve
 
 ## How it works
 
-- `src-tauri/inject/prelude.js` runs at document-start on every xbox.com page, then the userscript runs.
+- `src-tauri/inject/prelude.js` runs at document-start on every xbox.com page, then the official Better xCloud script,
+  then the add-on, each isolated so one failing cannot stop the other.
 - `src-tauri/src/hid.rs` reads controller motion sensors natively and the prelude exposes them as
   `navigator.hid`, so the userscript's gyro code works without the WebHID chooser.
 - Commands callable from xbox.com pages are listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`.
@@ -87,9 +116,10 @@ On Linux the default Tauri webview (WebKitGTK) is built without WebRTC, so xClou
 
 ## Status
 
-Working: window, userscript injection, WebRTC/H264, gyro by touch and stick, stream quality settings.
-Not verified on hardware yet: controllers' own gyro (Android sensors, evdev, raw USB on Android).
-Not started: keyboard/mouse input, the app's own UI.
+Working: window, official Better xCloud + add-on, WebRTC/H264, gyro by touch and stick, stream quality settings,
+Better xCloud's Android app features (`AppInterface`).
+Not verified on hardware yet: controllers' own gyro (Android sensors, evdev, raw USB on Android), mouse capture.
+Not started: the app's own UI.
 
 ## Download
 
@@ -116,5 +146,5 @@ current one (settings and the signed-in session are kept) and restarts. The upda
 
 ## License
 
-Better xCloud (the built-in userscript) is MIT, by [redphx](https://github.com/redphx/better-xcloud); its notice is in
+Better xCloud (the built-in official userscript) is MIT, by [redphx](https://github.com/redphx/better-xcloud); its notice is in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and ships with every release.

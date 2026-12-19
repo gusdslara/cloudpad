@@ -23,6 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 src-tauri/inject/better-xcloud.user.js
+src-tauri/inject/bx-gyro.user.js
 
 # Updater signing keys (kept outside the repo)
 *.key

@@ -1,6 +1,6 @@
 [package]
 name = "cloudpad"
-version = "0.2.1"
+version = "0.3.0"
 description = "xCloud client with Better xCloud and gyro aiming built in"
 authors = ["Gustavo Lara"]
 edition = "2024"
@@ -55,3 +55,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[features]
+# Test builds only: lets chrome://inspect attach to the WebView of a release build
+inspect = ["tauri/devtools"]

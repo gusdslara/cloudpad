@@ -15,7 +15,9 @@
     "allow-hid-feature-report",
     "allow-motion-list",
     "allow-motion-start",
-    "allow-motion-stop"
+    "allow-motion-stop",
+    "allow-device-call",
+    "allow-device-pointer-capture"
   ],
   "remote": {
     "urls": [

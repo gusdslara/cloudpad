@@ -1,7 +1,8 @@
 # Third-party notices
 
-CloudPad builds the userscript of the [better-xcloud fork](https://github.com/gusdslara/better-xcloud) into the app
-(`src-tauri/inject/better-xcloud.user.js`, copied at build time by `scripts/sync-userscript.ts`). Better xCloud was
+CloudPad builds the official Better xCloud userscript, unmodified, into the app
+(`src-tauri/inject/better-xcloud.user.js`, downloaded at build time by `scripts/sync-userscript.ts`), together with the
+BX Gyro add-on from the [better-xcloud fork](https://github.com/gusdslara/better-xcloud) (`addon/`). Better xCloud was
 written by [redphx](https://github.com/redphx/better-xcloud) and is distributed under the MIT License:
 
 ```
