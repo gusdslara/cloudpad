@@ -29,7 +29,7 @@ public final class UpdateReceiver extends BroadcastReceiver {
                     String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                     Log.w(AppUpdater.TAG, "instalação falhou: " + status + " " + msg);
                     AppUpdater.prefs(c).edit().remove("pending_name").remove("pending_notes").apply();
-                    if (status != PackageInstaller.STATUS_FAILURE_ABORTED) AppUpdater.onInstallFailed(c, msg); // cancelado pelo usuário: sem aviso
+                    AppUpdater.onInstallFailed(c, status, msg);
                 }
                 break;
             }
@@ -45,8 +45,8 @@ public final class UpdateReceiver extends BroadcastReceiver {
                     if (open == null) open = new Intent();
                     open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     AppUpdater.notify(c, AppUpdater.NOTIF_UPDATE, AppUpdater.CH_UPDATES, true,
-                            AppUpdater.t(c, AppUpdater.appLabel(c) + " atualizado para " + name, AppUpdater.appLabel(c) + " updated to " + name, AppUpdater.appLabel(c) + " actualizado a " + name),
-                            notes == null || notes.isEmpty() ? AppUpdater.t(c, "Toque para abrir.", "Tap to open.", "Toca para abrir.") : notes,
+                            AppUpdater.t(c, AppUpdater.appLabel(c) + " atualizado para " + name, AppUpdater.appLabel(c) + " updated to " + name, AppUpdater.appLabel(c) + " actualizado a " + name, AppUpdater.appLabel(c) + " mis à jour vers " + name),
+                            notes == null || notes.isEmpty() ? AppUpdater.t(c, "Toque para abrir.", "Tap to open.", "Toca para abrir.", "Touchez pour ouvrir.") : notes,
                             PendingIntent.getActivity(c, 4, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 }
                 break;
